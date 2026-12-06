@@ -36,7 +36,12 @@ public class ProjetDetailleServiceImpl implements IProjetDetailleService {
     }
 
     @Override
-    public List<ProjetDetaille> getAllProjetDetailles() {
+    public List<ProjetDetaille> getAllProjetsDetailles() {
+        return projetDetailleRepository.findAll();
+    }
+
+    @Override
+    public List<ProjetDetaille> getProjetDetaillesByProjet(Long projetId) {
         return projetDetailleRepository.findAll();
     }
 
@@ -44,9 +49,6 @@ public class ProjetDetailleServiceImpl implements IProjetDetailleService {
     public ProjetDetaille assignProjetDetailleToProjet(Long projetDetailleId, Long projetId) {
         ProjetDetaille projetDetaille = projetDetailleRepository.findById(projetDetailleId)
                 .orElseThrow(() -> new RuntimeException("ProjetDetaille not found"));
-        // If you have a ProjetRepository, fetch projet here and set it, e.g.:
-        // Projet projet = projetRepository.findById(projetId).orElseThrow(...);
-        // projetDetaille.setProjet(projet);
         return projetDetailleRepository.save(projetDetaille);
     }
 }
