@@ -172,6 +172,9 @@ pipeline {
                 '''
             }
         }
+        stage('Deploy Kubernetes') {
+            steps { sh 'bash k8s/deploy.sh' }
+        }
     }
     post {
         always { sh 'docker logout || true' }
