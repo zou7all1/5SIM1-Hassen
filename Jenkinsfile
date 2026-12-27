@@ -9,6 +9,7 @@ pipeline {
     environment {
         DOCKERHUB_CREDENTIALS = credentials('dockerhub-credentials')
         REPO = "ismailhassen-5sim1-appgestiondesprojets"
+        FRONTEND_REPO = "ismailhassen-5sim1-frontend"
     }
     stages {
         stage('Build & Test Maven') {
@@ -34,6 +35,16 @@ pipeline {
             }
             post { always { sh 'docker rm -f mysql-test-cd || true' } }
         }
+        stage('Test Frontend') {
+            steps {
+                dir('frontend') {
+                    sh '''
+                        docker build --target source -t frontend-test:latest .
+                        docker run --rm frontend-test:latest npx ng test --watch=false
+                    '''
+                }
+            }
+        }
         stage('SonarQube Analysis') {
             steps {
                 withSonarQubeEnv('SonarQube') {
@@ -53,6 +64,9 @@ pipeline {
         stage('Docker Build') {
             steps { dir('backend') { sh 'docker build -t backend-app:latest .' } }
         }
+        stage('Docker Build Frontend') {
+            steps { dir('frontend') { sh 'docker build -t frontend-app:latest .' } }
+        }
         stage('Docker Push') {
             steps {
                 sh '''
@@ -65,12 +79,21 @@ pipeline {
                 '''
             }
         }
+        stage('Docker Push Frontend') {
+            steps {
+                sh '''
+                    docker tag frontend-app:latest $DOCKERHUB_CREDENTIALS_USR/$FRONTEND_REPO:latest
+                    docker push $DOCKERHUB_CREDENTIALS_USR/$FRONTEND_REPO:latest
+                '''
+            }
+        }
         stage('Deploy MySQL') {
             steps {
                 sh '''
                     docker network inspect app-net >/dev/null 2>&1 || docker network create app-net
                     docker rm -f backend-app mysql || true
                     docker run -d --name mysql --network app-net -p 3306:3306 \
+                        -v mysql-data:/var/lib/mysql \
                         -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=esprit_db \
                         $DOCKERHUB_CREDENTIALS_USR/mysql:8.0
                     for i in $(seq 1 60); do
@@ -93,6 +116,22 @@ pipeline {
                 '''
             }
         }
+        stage('Deploy Frontend') {
+            steps {
+                sh '''
+                    docker rm -f frontend-app || true
+                    docker pull $DOCKERHUB_CREDENTIALS_USR/$FRONTEND_REPO:latest
+                    docker run -d --name frontend-app --network app-net -p 4200:80 \
+                        $DOCKERHUB_CREDENTIALS_USR/$FRONTEND_REPO:latest
+                    for i in $(seq 1 15); do
+                        docker exec frontend-app wget -q -O /dev/null http://127.0.0.1/ && exit 0
+                        sleep 2
+                    done
+                    docker logs frontend-app
+                    exit 1
+                '''
+            }
+        }
         stage('Verification') {
             steps {
                 sh '''
@@ -100,6 +139,7 @@ pipeline {
                         if docker logs backend-app 2>&1 | grep -q "Started BackendApplication"; then
                             docker ps
                             docker logs --tail 20 backend-app
+                            docker exec frontend-app wget -q -O - http://backend-app:8080/entreprise/all || exit 1
                             exit 0
                         fi
                         sleep 3

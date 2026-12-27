@@ -6,6 +6,11 @@ pipeline {
         maven 'M2_HOME'
         jdk 'JAVA_HOME'
     }
+    environment {
+        SPRING_DATASOURCE_URL = 'jdbc:mysql://localhost:3307/esprit_db?useSSL=false&allowPublicKeyRetrieval=true'
+        SPRING_DATASOURCE_USERNAME = 'root'
+        SPRING_DATASOURCE_PASSWORD = 'root'
+    }
     stages {
         stage('Git') {
             steps { checkout scm }
@@ -14,11 +19,6 @@ pipeline {
             steps { dir('backend') { sh 'mvn clean compile' } }
         }
         stage('Tests') {
-            environment {
-                SPRING_DATASOURCE_URL = 'jdbc:mysql://localhost:3307/esprit_db?useSSL=false&allowPublicKeyRetrieval=true'
-                SPRING_DATASOURCE_USERNAME = 'root'
-                SPRING_DATASOURCE_PASSWORD = 'root'
-            }
             steps {
                 sh '''
                     docker rm -f mysql-test || true
@@ -34,7 +34,6 @@ pipeline {
                     sh 'mvn org.jacoco:jacoco-maven-plugin:0.8.13:prepare-agent test org.jacoco:jacoco-maven-plugin:0.8.13:report'
                 }
             }
-            post { always { sh 'docker rm -f mysql-test || true' } }
         }
         stage('SonarQube') {
             steps {
@@ -53,7 +52,8 @@ pipeline {
             }
         }
         stage('Package') {
-            steps { dir('backend') { sh 'mvn package -DskipTests' } }
+            steps { dir('backend') { sh 'mvn package' } }
         }
     }
+    post { always { sh 'docker rm -f mysql-test || true' } }
 }
