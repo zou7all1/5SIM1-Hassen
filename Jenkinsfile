@@ -10,33 +10,41 @@ pipeline {
         DOCKERHUB_CREDENTIALS = credentials('dockerhub-credentials')
         REPO = "ismailhassen-5sim1-appgestiondesprojets"
         FRONTEND_REPO = "ismailhassen-5sim1-frontend"
+        // Used by the Maven tests only: a separate database, so the application data is not touched.
+        SPRING_DATASOURCE_URL = 'jdbc:mysql://localhost:3306/esprit_test?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true'
+        SPRING_DATASOURCE_USERNAME = 'root'
+        SPRING_DATASOURCE_PASSWORD = 'root'
     }
     stages {
-        stage('Build & Test Maven') {
-            environment {
-                SPRING_DATASOURCE_URL = 'jdbc:mysql://localhost:3308/esprit_db?useSSL=false&allowPublicKeyRetrieval=true'
-                SPRING_DATASOURCE_USERNAME = 'root'
-                SPRING_DATASOURCE_PASSWORD = 'root'
-            }
+        stage('Checkout') {
+            steps { checkout scm }
+        }
+        stage('Deploy MySQL') {
             steps {
                 sh '''
-                    docker rm -f mysql-test-cd || true
-                    docker run -d --name mysql-test-cd -p 3308:3306 \
+                    docker network inspect app-net >/dev/null 2>&1 || docker network create app-net
+                    docker stop mysql || true
+                    docker rm -f mysql || true
+                    docker run -d --name mysql --network app-net -p 3306:3306 \
+                        -v mysql-data:/var/lib/mysql \
                         -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=esprit_db mysql:8.0
                     for i in $(seq 1 60); do
-                        docker exec mysql-test-cd mysqladmin ping -h127.0.0.1 -uroot -proot --silent && exit 0
+                        docker exec mysql mysqladmin ping -h127.0.0.1 -uroot -proot --silent && exit 0
                         sleep 2
                     done
+                    docker logs --tail 50 mysql
                     exit 1
                 '''
-                dir('backend') {
-                    sh 'mvn clean org.jacoco:jacoco-maven-plugin:0.8.13:prepare-agent package org.jacoco:jacoco-maven-plugin:0.8.13:report'
-                }
             }
-            post { always { sh 'docker rm -f mysql-test-cd || true' } }
         }
-        stage('Test Frontend') {
+        stage('Build') {
+            steps { dir('backend') { sh 'mvn clean compile' } }
+        }
+        stage('Tests') {
             steps {
+                dir('backend') {
+                    sh 'mvn org.jacoco:jacoco-maven-plugin:0.8.13:prepare-agent test org.jacoco:jacoco-maven-plugin:0.8.13:report'
+                }
                 dir('frontend') {
                     sh '''
                         docker build --target source -t frontend-test:latest .
@@ -45,7 +53,7 @@ pipeline {
                 }
             }
         }
-        stage('SonarQube Analysis') {
+        stage('SonarQube') {
             steps {
                 withSonarQubeEnv('SonarQube') {
                     dir('backend') {
@@ -61,11 +69,14 @@ pipeline {
                 }
             }
         }
-        stage('Docker Build') {
-            steps { dir('backend') { sh 'docker build -t backend-app:latest .' } }
+        stage('Build & Test Maven') {
+            steps { dir('backend') { sh 'mvn package' } }
         }
-        stage('Docker Build Frontend') {
-            steps { dir('frontend') { sh 'docker build -t frontend-app:latest .' } }
+        stage('Docker Build') {
+            steps {
+                dir('backend') { sh 'docker build -t backend-app:latest .' }
+                dir('frontend') { sh 'docker build -t frontend-app:latest .' }
+            }
         }
         stage('Docker Push') {
             steps {
@@ -73,40 +84,23 @@ pipeline {
                     echo $DOCKERHUB_CREDENTIALS_PSW | docker login -u $DOCKERHUB_CREDENTIALS_USR --password-stdin
                     docker tag backend-app:latest $DOCKERHUB_CREDENTIALS_USR/$REPO:latest
                     docker push $DOCKERHUB_CREDENTIALS_USR/$REPO:latest
-                    docker pull mysql:8.0
+                '''
+            }
+        }
+        stage('Push Other Images') {
+            steps {
+                sh '''
+                    docker tag frontend-app:latest $DOCKERHUB_CREDENTIALS_USR/$FRONTEND_REPO:latest
+                    docker push $DOCKERHUB_CREDENTIALS_USR/$FRONTEND_REPO:latest
                     docker tag mysql:8.0 $DOCKERHUB_CREDENTIALS_USR/mysql:8.0
                     docker push $DOCKERHUB_CREDENTIALS_USR/mysql:8.0
                 '''
             }
         }
-        stage('Docker Push Frontend') {
+        stage('Deploy backend-app') {
             steps {
                 sh '''
-                    docker tag frontend-app:latest $DOCKERHUB_CREDENTIALS_USR/$FRONTEND_REPO:latest
-                    docker push $DOCKERHUB_CREDENTIALS_USR/$FRONTEND_REPO:latest
-                '''
-            }
-        }
-        stage('Deploy MySQL') {
-            steps {
-                sh '''
-                    docker network inspect app-net >/dev/null 2>&1 || docker network create app-net
-                    docker rm -f backend-app mysql || true
-                    docker run -d --name mysql --network app-net -p 3306:3306 \
-                        -v mysql-data:/var/lib/mysql \
-                        -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=esprit_db \
-                        $DOCKERHUB_CREDENTIALS_USR/mysql:8.0
-                    for i in $(seq 1 60); do
-                        docker exec mysql mysqladmin ping -h127.0.0.1 -uroot -proot --silent && exit 0
-                        sleep 2
-                    done
-                    exit 1
-                '''
-            }
-        }
-        stage('Deploy Backend') {
-            steps {
-                sh '''
+                    docker rm -f backend-app || true
                     docker pull $DOCKERHUB_CREDENTIALS_USR/$REPO:latest
                     docker run -d --name backend-app --network app-net -p 8081:8080 \
                         -e SPRING_DATASOURCE_URL="jdbc:mysql://mysql:3306/esprit_db?useSSL=false&allowPublicKeyRetrieval=true" \
@@ -116,7 +110,7 @@ pipeline {
                 '''
             }
         }
-        stage('Deploy Frontend') {
+        stage('Deploy frontend-app') {
             steps {
                 sh '''
                     docker rm -f frontend-app || true
@@ -130,6 +124,21 @@ pipeline {
                     docker logs frontend-app
                     exit 1
                 '''
+            }
+        }
+        stage('Deploy Monitoring') {
+            steps {
+                dir('monitoring') {
+                    sh '''
+                        docker build -t devops-prometheus:latest prometheus
+                        docker build -t devops-grafana:latest grafana
+                        docker rm -f prometheus grafana || true
+                        docker run -d --name prometheus --network app-net -p 9090:9090 \
+                            -v prometheus-data:/prometheus devops-prometheus:latest
+                        docker run -d --name grafana --network app-net -p 3000:3000 \
+                            -v grafana-data:/var/lib/grafana devops-grafana:latest
+                    '''
+                }
             }
         }
         stage('Verification') {
@@ -147,7 +156,25 @@ pipeline {
                     docker logs backend-app
                     exit 1
                 '''
+                sh '''
+                    for i in $(seq 1 40); do
+                        if docker exec frontend-app wget -q -O - "http://prometheus:9090/api/v1/query?query=up%7Bjob%3D%22backend%22%7D" | grep -q ',"1"]' \
+                            && docker exec frontend-app wget -q -O - http://grafana:3000/api/health; then
+                            echo "Prometheus reads the backend and Grafana is running."
+                            exit 0
+                        fi
+                        sleep 3
+                    done
+                    docker exec frontend-app wget -q -O /dev/null http://backend-app:8080/actuator/prometheus || echo "The backend metrics page does not answer."
+                    docker logs --tail 30 prometheus
+                    docker logs --tail 30 grafana
+                    exit 1
+                '''
             }
         }
+    }
+    post {
+        always { sh 'docker logout || true' }
+        success { echo 'Application: http://localhost:4200 - API: http://localhost:8081 - Grafana: http://localhost:3000' }
     }
 }
