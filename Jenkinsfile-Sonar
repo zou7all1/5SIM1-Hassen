@@ -1,34 +1,41 @@
 pipeline {
     agent any
-
+    options { disableConcurrentBuilds() }
+    triggers { githubPush() }
     tools {
         maven 'M2_HOME'
         jdk 'JAVA_HOME'
     }
-
     stages {
         stage('Git') {
-            steps {
-                echo 'Code already checked out by SCM'
-            }
+            steps { checkout scm }
         }
-
         stage('Build') {
-            steps {
-                dir('backend') {
-                    sh 'mvn clean compile'
-                }
-            }
+            steps { dir('backend') { sh 'mvn clean compile' } }
         }
-
         stage('Tests') {
+            environment {
+                SPRING_DATASOURCE_URL = 'jdbc:mysql://localhost:3307/esprit_db?useSSL=false&allowPublicKeyRetrieval=true'
+                SPRING_DATASOURCE_USERNAME = 'root'
+                SPRING_DATASOURCE_PASSWORD = 'root'
+            }
             steps {
+                sh '''
+                    docker rm -f mysql-test || true
+                    docker run -d --name mysql-test -p 3307:3306 \
+                        -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=esprit_db mysql:8.0
+                    for i in $(seq 1 60); do
+                        docker exec mysql-test mysqladmin ping -h127.0.0.1 -uroot -proot --silent && exit 0
+                        sleep 2
+                    done
+                    exit 1
+                '''
                 dir('backend') {
-                    sh 'mvn test -DskipTests'
+                    sh 'mvn org.jacoco:jacoco-maven-plugin:0.8.13:prepare-agent test org.jacoco:jacoco-maven-plugin:0.8.13:report'
                 }
             }
+            post { always { sh 'docker rm -f mysql-test || true' } }
         }
-
         stage('SonarQube') {
             steps {
                 withSonarQubeEnv('SonarQube') {
@@ -38,22 +45,15 @@ pipeline {
                 }
             }
         }
-
         stage('Quality Gate') {
             steps {
-                echo '========================================='
-                echo 'SonarQube Analysis Complete.'
-                echo 'Check the Quality Gate here: http://localhost:9000/dashboard?id=tn.esprit%3Abackend'
-                echo '========================================='
-            }
-        }
-
-        stage('Package') {
-            steps {
-                dir('backend') {
-                    sh 'mvn package -DskipTests'
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
                 }
             }
+        }
+        stage('Package') {
+            steps { dir('backend') { sh 'mvn package -DskipTests' } }
         }
     }
 }
