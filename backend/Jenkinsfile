@@ -1,0 +1,105 @@
+// Backend pipeline: starts when something changes in the backend folder.
+pipeline {
+    agent any
+    options { disableConcurrentBuilds() }
+    triggers { githubPush() }
+    tools {
+        maven 'M2_HOME'
+        jdk 'JAVA_HOME'
+    }
+    environment {
+        DOCKERHUB_CREDENTIALS = credentials('dockerhub-credentials')
+        IMAGE = 'zou7all/ismailhassen-5sim1-appgestiondesprojets'
+        TAG = "build-${BUILD_NUMBER}"
+        // Temporary database, used by the tests only.
+        SPRING_DATASOURCE_URL = 'jdbc:mysql://localhost:3307/esprit_test?useSSL=false&allowPublicKeyRetrieval=true'
+        SPRING_DATASOURCE_USERNAME = 'root'
+        SPRING_DATASOURCE_PASSWORD = 'root'
+    }
+    stages {
+        stage('Checkout') {
+            steps { checkout scm }
+        }
+        stage('Build') {
+            steps { dir('backend') { sh 'mvn clean compile' } }
+        }
+        stage('Tests') {
+            steps {
+                sh '''
+                    docker rm -f mysql-test || true
+                    docker run -d --name mysql-test -p 3307:3306 \
+                        -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=esprit_test \
+                        mysql:8.0 --innodb-buffer-pool-size=64M --performance-schema=OFF
+                    for i in $(seq 1 60); do
+                        docker exec mysql-test mysqladmin ping -h127.0.0.1 -uroot -proot --silent && exit 0
+                        sleep 2
+                    done
+                    docker logs --tail 40 mysql-test
+                    exit 1
+                '''
+                dir('backend') {
+                    sh 'mvn org.jacoco:jacoco-maven-plugin:0.8.13:prepare-agent test org.jacoco:jacoco-maven-plugin:0.8.13:report'
+                }
+            }
+        }
+        stage('SonarQube') {
+            steps {
+                sh '''
+                    bash k8s/cluster.sh
+                    for i in $(seq 1 60); do
+                        curl -s http://localhost:9000/api/system/status | grep -q '"UP"' && exit 0
+                        sleep 5
+                    done
+                    echo "The SonarQube pod does not answer."
+                    docker exec k3s kubectl logs deployment/sonarqube --tail=40
+                    exit 1
+                '''
+                withSonarQubeEnv('SonarQube') {
+                    dir('backend') {
+                        sh 'mvn org.sonarsource.scanner.maven:sonar-maven-plugin:3.10.0.2594:sonar'
+                    }
+                }
+            }
+        }
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+        stage('Package') {
+            steps { dir('backend') { sh 'mvn package' } }
+        }
+        stage('Docker Build') {
+            steps { dir('backend') { sh 'docker build -t $IMAGE:$TAG -t $IMAGE:latest .' } }
+        }
+        stage('Docker Push') {
+            steps {
+                sh '''
+                    echo $DOCKERHUB_CREDENTIALS_PSW | docker login -u $DOCKERHUB_CREDENTIALS_USR --password-stdin
+                    docker push $IMAGE:$TAG
+                    docker push $IMAGE:latest
+                '''
+            }
+        }
+        stage('Deploy Kubernetes') {
+            steps { sh 'bash k8s/deploy.sh backend $TAG' }
+        }
+        stage('Verification') {
+            steps {
+                sh '''
+                    for i in $(seq 1 20); do
+                        curl -fsS http://localhost:8081/entreprise/all && exit 0
+                        sleep 3
+                    done
+                    exit 1
+                '''
+            }
+        }
+    }
+    post {
+        always { sh 'docker rm -f mysql-test || true; docker logout || true' }
+        success { echo 'Backend deployed: http://localhost:8081/entreprise/all' }
+    }
+}

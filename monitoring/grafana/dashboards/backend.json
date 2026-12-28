@@ -15,7 +15,7 @@
     {
       "id": 1,
       "type": "stat",
-      "title": "Backend",
+      "title": "Backend pods up",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -29,21 +29,6 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "DOWN",
-                  "color": "red"
-                },
-                "1": {
-                  "text": "UP",
-                  "color": "green"
-                }
-              }
-            }
-          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -52,11 +37,16 @@
                 "value": null
               },
               {
-                "color": "green",
+                "color": "orange",
                 "value": 1
+              },
+              {
+                "color": "green",
+                "value": 2
               }
             ]
-          }
+          },
+          "decimals": 0
         },
         "overrides": []
       },
@@ -78,7 +68,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "up{job=\"backend\"}",
+          "expr": "sum(up{job=\"backend\"}) or vector(0)",
           "legendFormat": ""
         }
       ]
@@ -86,7 +76,7 @@
     {
       "id": 2,
       "type": "stat",
-      "title": "Uptime",
+      "title": "Uptime (newest pod)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -130,7 +120,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "process_uptime_seconds{job=\"backend\"}",
+          "expr": "min(process_uptime_seconds{job=\"backend\"})",
           "legendFormat": ""
         }
       ]
@@ -381,7 +371,7 @@
             "uid": "prometheus"
           },
           "expr": "process_cpu_usage{job=\"backend\"}",
-          "legendFormat": "Backend"
+          "legendFormat": "Backend {{instance}}"
         },
         {
           "refId": "B",
@@ -389,7 +379,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "system_cpu_usage{job=\"backend\"}",
+          "expr": "max(system_cpu_usage{job=\"backend\"})",
           "legendFormat": "Whole system"
         }
       ]
@@ -478,7 +468,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "hikaricp_connections_active{job=\"backend\"}",
+          "expr": "sum(hikaricp_connections_active{job=\"backend\"})",
           "legendFormat": "Active"
         },
         {
@@ -487,7 +477,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "hikaricp_connections_idle{job=\"backend\"}",
+          "expr": "sum(hikaricp_connections_idle{job=\"backend\"})",
           "legendFormat": "Idle"
         }
       ]

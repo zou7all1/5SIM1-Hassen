@@ -3,9 +3,10 @@ kind: Deployment
 metadata:
   name: backend
 spec:
-  replicas: 1
+  replicas: 2
   strategy:
-    type: Recreate
+    type: RollingUpdate      # replaces one pod at a time, so the application stays available
+    rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
   selector:
     matchLabels: {app: backend}
   template:
@@ -41,6 +42,19 @@ kind: Service
 metadata:
   name: backend
 spec:
+  type: NodePort
+  selector: {app: backend}
+  ports:
+    - port: 8080
+      nodePort: 30081
+---
+# One address per pod, so Prometheus can read each replica separately.
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-pods
+spec:
+  clusterIP: None
   selector: {app: backend}
   ports:
     - port: 8080

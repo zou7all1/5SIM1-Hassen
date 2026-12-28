@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sonarqube
+spec:
+  replicas: 1          # two copies cannot share the same data files
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: sonarqube}
+  template:
+    metadata:
+      labels: {app: sonarqube}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: sonarqube
+          image: docker.io/library/sonarqube:lts-community
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SONAR_ES_BOOTSTRAP_CHECKS_DISABLE
+              value: "true"
+          ports:
+            - containerPort: 9000
+          readinessProbe:
+            httpGet: {path: /api/system/status, port: 9000}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests: {memory: 1Gi}
+            limits: {memory: 2560Mi}
+          volumeMounts:
+            - name: data
+              mountPath: /opt/sonarqube/data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: sonarqube-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sonarqube
+spec:
+  type: NodePort
+  selector: {app: sonarqube}
+  ports:
+    - port: 9000
+      nodePort: 30900

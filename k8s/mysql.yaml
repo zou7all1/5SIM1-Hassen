@@ -5,22 +5,12 @@ metadata:
 stringData:
   password: root
 ---
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: mysql-data
-spec:
-  accessModes: [ReadWriteOnce]
-  resources:
-    requests:
-      storage: 1Gi
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: mysql
 spec:
-  replicas: 1
+  replicas: 1          # two copies cannot share the same data files
   strategy:
     type: Recreate
   selector:
@@ -56,7 +46,7 @@ spec:
       volumes:
         - name: data
           persistentVolumeClaim:
-            claimName: mysql-data
+            claimName: mysql-pvc
 ---
 apiVersion: v1
 kind: Service

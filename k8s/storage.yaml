@@ -1,0 +1,52 @@
+# PersistentVolume (PV): a real piece of disk in the cluster.
+# PersistentVolumeClaim (PVC): the request a pod makes to use that disk.
+# "Retain" keeps the data even if the claim is deleted.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: mysql-pv
+spec:
+  storageClassName: manual
+  capacity: {storage: 1Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: {namespace: default, name: mysql-pvc}
+  hostPath:
+    path: /var/lib/rancher/k3s/pv/mysql
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mysql-pvc
+spec:
+  storageClassName: manual
+  volumeName: mysql-pv
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: sonarqube-pv
+spec:
+  storageClassName: manual
+  capacity: {storage: 5Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: {namespace: default, name: sonarqube-pvc}
+  hostPath:
+    path: /var/lib/rancher/k3s/pv/sonarqube
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sonarqube-pvc
+spec:
+  storageClassName: manual
+  volumeName: sonarqube-pv
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 5Gi}

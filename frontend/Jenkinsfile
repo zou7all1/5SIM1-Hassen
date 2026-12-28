@@ -1,0 +1,52 @@
+// Frontend pipeline: starts when something changes in the frontend folder.
+pipeline {
+    agent any
+    options { disableConcurrentBuilds() }
+    triggers { githubPush() }
+    environment {
+        DOCKERHUB_CREDENTIALS = credentials('dockerhub-credentials')
+        IMAGE = 'zou7all/ismailhassen-5sim1-frontend'
+        TAG = "build-${BUILD_NUMBER}"
+    }
+    stages {
+        stage('Checkout') {
+            steps { checkout scm }
+        }
+        stage('Install') {
+            steps { dir('frontend') { sh 'docker build --target source -t frontend-test:latest .' } }
+        }
+        stage('Tests') {
+            steps { sh 'docker run --rm frontend-test:latest npx ng test --watch=false' }
+        }
+        stage('Docker Build') {
+            steps { dir('frontend') { sh 'docker build -t $IMAGE:$TAG -t $IMAGE:latest .' } }
+        }
+        stage('Docker Push') {
+            steps {
+                sh '''
+                    echo $DOCKERHUB_CREDENTIALS_PSW | docker login -u $DOCKERHUB_CREDENTIALS_USR --password-stdin
+                    docker push $IMAGE:$TAG
+                    docker push $IMAGE:latest
+                '''
+            }
+        }
+        stage('Deploy Kubernetes') {
+            steps { sh 'bash k8s/deploy.sh frontend $TAG' }
+        }
+        stage('Verification') {
+            steps {
+                sh '''
+                    for i in $(seq 1 20); do
+                        curl -fsS http://localhost:4200/ | grep -q '<app-root' && exit 0
+                        sleep 3
+                    done
+                    exit 1
+                '''
+            }
+        }
+    }
+    post {
+        always { sh 'docker logout || true' }
+        success { echo 'Frontend deployed: http://localhost:4200' }
+    }
+}
