@@ -3,3 +3,7 @@ dist
 .angular
 .git
 Jenkinsfile
+coverage
+.scannerwork
+sonar-project.properties
+tsconfig.sonar.json

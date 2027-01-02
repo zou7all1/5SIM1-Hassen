@@ -100,6 +100,9 @@ pipeline {
     }
     post {
         always { sh 'docker rm -f mysql-test || true; docker logout || true' }
-        success { echo 'Backend deployed: http://localhost:8081/entreprise/all' }
+        success {
+            sh 'bash k8s/cleanup.sh $IMAGE'
+            echo 'Backend deployed: http://localhost:8081/entreprise/all'
+        }
     }
 }
